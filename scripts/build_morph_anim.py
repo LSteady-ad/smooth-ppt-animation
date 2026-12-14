@@ -32,6 +32,9 @@ def parse_args():
     ap.add_argument('--height', type=float, default=0.0, help='slide height in points (auto-detected if omitted)')
     ap.add_argument('--slides', type=int, default=None, help='slide count (default: auto-detect)')
     ap.add_argument('--work', default=None, help='temp unpack dir (default: auto)')
+    ap.add_argument('--profile', choices=['morph','smooth'], default='morph',
+                    help='morph = smooth + in-page text animation (default); '
+                         'smooth = smooth ONLY, every element travels, no in-page animation')
     return ap.parse_args()
 
 ARGS = parse_args()
@@ -100,12 +103,16 @@ def extract_tpls():
     z.close()
     return tpls
 
+PROFILE = ARGS.profile
 TPLS = extract_tpls()
 print("模板:", {k:len(v) for k,v in TPLS.items()})
-_missing = [p for p in (10, 53) if p not in TPLS]
-if _missing:
-    raise SystemExit('missing animation template presetID(s): ' + ', '.join(map(str, _missing))
-                     + ' — run scripts/prepare_templates.py first')
+if PROFILE == 'morph':
+    _missing = [p for p in (10, 53) if p not in TPLS]
+    if _missing:
+        raise SystemExit('missing animation template presetID(s): ' + ', '.join(map(str, _missing))
+                         + ' — run scripts/prepare_templates.py first')
+else:
+    print("profile=smooth：仅平滑，无需页内动画模板")
 
 # 解包
 if os.path.exists(WORK): shutil.rmtree(WORK)
@@ -572,6 +579,11 @@ for pi in range(1,N+1):
         # 新源稿可能完全没有平滑切换；这里补齐默认 2000ms Morph，供屏外副本跨页运动使用
         s=ensure_morph(s)
     slides_raw[pi]=s
+    # profile=smooth：只保留跨页平滑，清掉所有页内动画，整页靠 Morph 运动
+    if PROFILE == 'smooth':
+        s=re.sub(r'<p:timing>.*?</p:timing>','',s,flags=re.S)
+        slides_raw[pi]=s
+        continue
     shapes=parse_shapes(s)
     if pi==1:
         content=[sh for sh in shapes

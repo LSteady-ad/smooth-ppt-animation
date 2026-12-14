@@ -1,138 +1,168 @@
 ---
 name: smooth-ppt-animation
-description: 为已有 PowerPoint（.pptx）添加高级感动画：Morph 平滑切换、同名元素配对、跨页屏外飞入飞出、页内入场动画、z-order 层级修正和自动校验。当用户提出“给 PPT 加动画 / 平滑切换 / Morph / 炫酷切换 / 元素飞入飞出 / 每页精美动画 / 基于最新版重新上动画”等需求时使用；支持大面积内容随平滑移动、细节文字分批进入、每页 4 秒内完成、图片跨页引用修复，并可安全重做用户已修改的动画稿。
+description: 为已有 PowerPoint（.pptx）添加动画，提供三种可选风格——①仅平滑（所有元素 Morph 平滑移动）②平滑+动画（大元素平滑、细节文字页内动画，原始做法）③随机切换+全元素动画（换片随机、每页所有元素自动进入，含弹跳/屏外飞入等大幅动作）。还具备同名元素配对、跨页屏外飞入飞出、z-order 层级修正、元素前后/阅读顺序识别与自动校验。当用户提出"给 PPT 加动画 / 平滑切换 / Morph / 炫酷切换 / 元素飞入飞出 / 随机切换 / 每页精美动画 / 弹跳动画 / 自动播放 / 基于最新版重新上动画"等需求时使用。
 agent_created: true
 ---
 
-# Morph PPT Animation
+# PPT Animation Toolkit（三模式）
 
 ## Overview
 
-Produce a polished animated `.pptx` from an existing deck using a hybrid of **Morph transitions + off-screen same-name duplicates + selective in-page animations**. The result: large elements smoothly travel across slides, tertiary text fades/scales in after the transition, and nothing flickers or morphs into the wrong shape.
+给一份已有的 `.pptx` 上动画。核心是**先问用户要哪种风格**，再走对应流程。三种风格共用一套底层能力：确定性 `!!` 配对、跨页屏外副本飞入飞出、z-order 层级对齐、元素前后识别修正、写新文件不覆盖原件。
 
-This toolkit encodes rules learned from repeated iteration on real-world decks. The dominant failure modes (wrong image pairing, ellipse-to-rectangle morph, z-order flicker, text appearing too early) are all handled by specific passes in `scripts/build_morph_anim.py`.
+| 模式 | 换片 | 元素怎么动 | 页内文字动画 | 典型场景 |
+|---|---|---|---|---|
+| `smooth` 仅平滑 | Morph 平滑 | 所有元素跨页平滑移动 | 无 | 想要"元素在页面间流动"的极简高级感 |
+| `morph` 平滑+动画（原始） | Morph 平滑 | 大内容平滑、细节文字页内进入 | 有 | 经典高级感，主次分明 |
+| `random` 随机+全动画 | 随机切换 | 每页所有元素自动依次进入，含弹跳/屏外飞入 | 有（全部） | 元素多、内容并列、要热闹和丰富动作 |
+
+三种都**自动播放**，不需要单击。
 
 ## When to Use
 
-- User asks to add animation / 动画 / 平滑切换 / Morph / 炫酷切换 to an existing PPTX
-- User wants cross-slide "fly in from off-screen / fly out" motion with same-name elements
-- User wants a mix of smooth morph for major content and entrance animations for detail text
-- User edited an already-animated deck and asks to "re-apply animation on the latest version" — the build script is idempotent (strips old animation and old off-screen clones first)
+- 用户说"给 PPT 加动画 / 加平滑 / 上动画 / 炫酷切换 / 高级感 / 元素飞入飞出 / 自动播放 / 弹跳 / 随机切换"等
+- 用户编辑过动画稿，要求"基于最新版重新上动画"（幂等）
+- 用户没说要哪种风格时——**必须先问**，见 Step 1
 
-## Core Concepts (read `references/concepts.md` for full detail)
+## Step 1 — 开工前必须先问：选哪种模式（MANDATORY）
 
-1. **Morph needs same-name pairs.** Elements with the same `!!name` across two slides are force-paired by PowerPoint. Names without `!!` are smart-matched by visual similarity — which is dangerous and causes wrong morphs.
-2. **Off-screen duplicates create travel.** Copy a next-slide element onto the previous slide, placed outside the canvas, with the same `!!name`. During Morph it flies into place. Copy current-slide elements onto the next slide off-screen to fly out.
-3. **Two layers of motion.** Major content (titles, images, cards, labels) moves via Morph. Tertiary text (descriptions, ratings) uses in-page entrance animations. Mixing them correctly is what makes a deck feel alive without chaos.
-4. **`r:embed` is slide-local.** Copying a `<p:pic>` block to another slide without remapping its relationship ID makes it display a *different image*. This alone caused every large image to morph from the wrong shape.
-5. **z-order must match across paired elements.** If an element is layer 1 on one slide and last on the next, overlapping elements flicker at the midpoint.
-6. **First animated element must have zero delay.** Do not add a global delay to wait for Morph; users perceive it as "text appears a beat after the transition".
+如果用户的表述没有明确指向某一种，用一句话给出三个选项让他选：
 
-## Workflow
+> 这份 PPT 想用哪种动画风格？
+> 1. **仅平滑**：所有元素在页面间平滑流动，不加页内动画（最简洁）
+> 2. **平滑+动画**：大元素平滑、细节文字分批出现（经典高级感）
+> 3. **随机切换+全动画**：换片随机、每页所有元素依次自动出现，含弹跳和屏外飞入（最丰富）
 
-### Step 0 — Protect the user's file (MANDATORY)
+判断捷径：
+- 用户提到"随机 / 全部元素 / 每个元素都动 / 弹跳 / 飞出 / 热闹 / 丰富" → `random`
+- 用户提到"都要平滑 / 所有元素平滑 / 不要页内动画 / 极简" → `smooth`
+- 用户提到"高级感 / 平滑+动画 / 主次 / 经典"或直接沿用默认 → `morph`
 
-Never overwrite a file the user may have edited. Before any script runs:
+用户选定后全程用该模式，不要中途换。
 
-1. Copy the input deck to a read-only baseline, e.g. `_source_latest.pptx`.
-2. Verify `SRC` and `OUT` are different absolute paths (the build script asserts this).
-3. Always write to a NEW versioned output (`_animated_v2.pptx`, etc.).
+## Step 0 — 保护用户文件（MANDATORY）
 
-**Why this matters:** a patch script can fail silently and an unpatched copy can overwrite a hand-edited file. Confirm the values of `SRC`/`OUT` before executing any copied script, and stop if a patch fails.
+绝不覆盖用户可能手改过的文件：
 
-### Step 1 — Inspect, name, prepare templates
+1. 先把输入稿复制成只读基准 `_source_latest.pptx`。
+2. 确认 `SRC` 和 `OUT` 是两个不同的绝对路径（脚本已 assert）。
+3. 永远输出到新版本文件（`_animated_v2.pptx` 等）。
+4. 用户确认效果之前，不要覆盖正式文件名。
 
-Run `scripts/inspect_deck.py <input.pptx>` to dump per-slide shape counts, geometry, font sizes, names, and existing animation targets. Determine:
-- Slide size `SW`, `SH` — auto-detected by all scripts, no manual config needed
-- Slide count `N`
-- Whether slides are already named with `!!` prefixes
-- Whether there are existing animations/off-screen clones (needs stripping)
+## Step 2 — 用统一入口构建
 
-If `!!named=0`, run `scripts/apply_naming.py <baseline.pptx> <named.pptx>` first. This assigns deterministic page-unique names (`!!TITLE_Pn`, `!!IMG_Pn_k`, `!!BG_Pn_k`, `!!HL_Pn_k`, `!!VL_Pn_k`, `!!C_Pn_k`) so Morph never smart-matches the wrong shapes. Use the named deck as `SRC`.
+`scripts/build.py` 是唯一入口，`--mode` 选风格，其余参数透传给对应构建脚本：
 
-The build script needs real animation XML for presetIDs 10/42/55/2/53. If the source lacks them, run `scripts/prepare_templates.py --src <baseline.pptx> --out <tpl.pptx> --donors <deckA.pptx> <deckB.pptx> ...` and pass `--tpl <tpl.pptx>` to the build. Donor decks can be any PPTX on the machine containing those effects. The tool classifies effects by **real visual behavior** (`fade` / `scale` / `motion`) and synthesizes a genuine `p:animScale` Zoom when donors only contain fade blocks — never just rename `presetID` on a fade effect.
+```bash
+# 模式 1：仅平滑（无需 tpl）
+python scripts/build.py --src deck.pptx --out deck_animated.pptx --mode smooth
 
-If the deck is already animated or re-animating, the build's strip pass removes old `<p:timing>` and generated off-screen clones while preserving on-screen edits.
+# 模式 2：平滑+动画（需要 tpl 模板稿）
+python scripts/build.py --src named.pptx --out deck_animated.pptx --mode morph --tpl tpl.pptx
 
-### Step 2 — Build
-
-`scripts/build_morph_anim.py` is the production script. Configure at the top:
-
-```
-SRC          = read-only baseline deck
-REF          = clean naming reference (for strip pass; use the pre-animation deck)
-TPL_SRC      = a deck containing presetID 10/42/55/2/53 animation templates
-OUT          = new output file (never SRC)
-SW, SH       = slide size in pt
-PAGE_MAIN    = per-page main fly-in direction
+# 模式 3：随机切换+全动画（无需 tpl）
+python scripts/build.py --src deck.pptx --out deck_animated.pptx --mode random --accent mixed
 ```
 
-The build runs these passes in order; each addresses a specific observed defect:
+对应关系：
 
-| Pass | Purpose | Defect it prevents |
+- `smooth` / `morph` → `build_morph_anim.py`（`--profile smooth|morph`）
+- `random` → `build_random_anim.py`
+
+模式 2 若源稿没有 presetID 10/53 的真实动画效果，先按 Step 2b 生成 tpl。模式 1、3 都不需要 tpl。
+
+### Step 2a — 检查与命名
+
+1. `scripts/inspect_deck.py <input.pptx>` 看每页元素数、几何、字号、命名、现有动画。
+2. 若 `!!named=0`，先 `scripts/apply_naming.py <baseline.pptx> <named.pptx>` 建立确定性 `!!` 名，用 named 稿作 `SRC`。这一步对 `smooth`/`morph` 很关键（决定 Morph 配对）；`random` 模式不依赖 `!!` 名也能跑。
+3. 若用户改过动画稿要重做，`build_morph_anim.py` 的 strip 会清掉旧 `<p:timing>` 和旧屏外副本，保留屏内的手改内容。用 `--ref` 指向改动画前的干净稿可精确区分原始屏外元素和生成副本。
+
+### Step 2b —（仅模式 2）生成动画模板 tpl
+
+```bash
+python scripts/prepare_templates.py --src named.pptx --out tpl.pptx --donors donor1.pptx donor2.pptx ...
+```
+
+donor 可以是机器上任何含淡入/缩放/飞入效果的 PPTX。工具按真实视觉行为（`animEffect` / `animScale` / `animMotion`）分类，缺真实 Zoom 时会合成真的 `p:animScale`，而不是改个 presetID 骗数。
+
+## 三种模式的实现要点
+
+### 模式 1 `smooth`（仅平滑）
+
+`build_morph_anim.py --profile smooth`：所有页面补上 Morph（p159），skip 页内动画阶段。跨页飞入/飞出副本照常生成，所以每个元素都在页面间平滑移动。校验时**不要求**页内动画存在。
+
+### 模式 2 `morph`（平滑+动画，原始）
+
+`build_morph_anim.py --profile morph`。构建 pass：
+
+| Pass | 作用 | 防止的缺陷 |
 |---|---|---|
-| -1 | Strip old `<p:timing>` and old off-screen clones; keep all on-screen (user-edited) shapes | Re-animating without duplicates/pileup |
-| 0 | Area-tiered naming: keep `!!NAV_ITEM_n` only if area ≥ 20% of page; page-uniquify small decorations | Small decorations cross-morphing into big blocks |
-| rels | Build `RELS[]` map; `fix_picture_rels()` remaps `r:embed` on every copied `<p:pic>` | Images showing wrong picture and morphing from wrong shape |
-| 1 | Fly-in: for each adjacent pair, copy next-slide non-tertiary content to previous slide off-screen, same name. Neighbor elements in the same row are grouped to one direction. | Elements suddenly appearing with no transition |
-| 2 | Fly-out: copy major current-slide elements to next slide off-screen. Exception: page-1 decorative ellipses must always fly out even if small. | Ellipse↔rectangle forced morph (rounded-corner artifacts) |
-| 3 | In-page animations: page 1 gets all on-screen elements animated and no Morph; other pages animate only tertiary text. Build `<p:timing>` with 5 rotating rhythms, first delay = 0, normalize every effect duration to 400 ms, and keep a real visual behavior (`animEffect` / `animScale` / `animMotion`) for each effect. | Monotonous timing, text appearing before its card, text "popping in" from donor fade templates |
-| 4 | z-order alignment: fix on-screen order, insert off-screen clones at the paired element's percentile on the adjacent page (fallback to global percentile if pair is also off-screen) | Layer flicker at transition midpoint |
-| 5 | Anchored-text layer fix: text sitting on a color block must be above it | White text hidden or "popping" during morph |
+| -1 | 剥离旧 timing 和旧屏外副本，保留屏内手改 | 重做时重复/叠加 |
+| 0 | 面积分级命名：大色块保留同名、小装饰页唯一化 | 小装饰跨页乱配 |
+| rels | 重映射复制 `<p:pic>` 的 `r:embed` 等全部关系 | 图片配错、形状变形 |
+| 1 | 飞入：把下一页非三级元素复制到上一页屏外同名 | 元素凭空出现 |
+| 2 | 飞出：把当前页大元素复制到下一页屏外 | 椭圆↔矩形强制变形 |
+| 3 | 页内动画：三级文字按 5 种节奏进入，首延迟 0，时长 400ms，真实视觉效果 | 单调、文字早于卡片、假缩放 |
+| 4 | z-order 对齐：同名配对元素层级百分位靠近 | 切换中点闪烁 |
+| 5 | 锚定字层级：压在色块上的字始终在色块之上 | 白字被盖住 |
 
-### Step 3 — Verify (MANDATORY; run both scripts)
+### 模式 3 `random`（随机+全动画）
 
-1. `scripts/verify.py <animated.pptx> --src <baseline.pptx>` — text/picture/z-order/timing checks.
-2. `scripts/validate_openxml.py <animated.pptx>` — strict OOXML schema validation using the DocumentFormat.OpenXml assembly shipped with Microsoft Office (requires `pip install pythonnet`). This catches issues that zip/XML well-formedness checks and python-pptx miss. If Office is not installed, report that this check was skipped.
-3. `scripts/check_powerpoint_open.py <animated.pptx>` — open the file in a real PowerPoint instance (read-only) to catch repair prompts caused by bad relationship targets. Schema validators alone will not catch these. If PowerPoint is not installed, report that this check was skipped.
+`build_random_anim.py`，基于真实课程汇报稿的生产脚本，不依赖 tpl：
 
-Check all of the following and do not deliver if any fail:
+- 换片：`<p:transition spd="med"><p:random/></p:transition>`，**无 Morph**
+- 每页所有屏内元素都加进入动画，自动播放（`onBegin` 触发主序列，无 `clickPar`）
+- 元素前后识别：先按 y 容差聚成行、行内按 x 排序（两栏页面不再左右横跳）；z-order 底部的近整页大图才当背景跳过，前景大卡片保留
+- 动画类型（`scripts/anim_presets.py`，全部带真实视觉行为）：
+  - `fade` 淡入、`zoom` 缩放、`float_up` 上浮、`expand` 展开 — 常规元素轮换
+  - `fly_in` 屏外飞入（移动很远，方向可上/下/左/右）— 重点元素
+  - `bounce` 弹跳（放大+多段回弹位移）— 最重要的 1~2 个元素
+  - `--accent mixed|fly|bounce|none` 控制重点元素用哪种大幅动作，`none` 则全部只用常规动画
+- 每页最多 `--max` 个元素（默认 30），错峰 `--step`（默认 105ms），单效果时长 `--dur`（默认 400ms）
 
-- Every on-screen text string matches the source deck exactly (user's edits preserved)
-- All cross-slide picture references point to the same media target as their source
-- XML parses; no duplicate `cNvPr id` or `cNvPr name`; zip integrity OK
-- Page 1 has no Morph; all other pages have Morph
-- First animation delay = 0; page total < 4 s
-- No same-name pair has z-order percentile difference > 25%
-- No rect↔ellipse geometry conflict among same-name pairs on adjacent slides
+## Step 3 — 校验（MANDATORY）
 
-Note: some page-info APIs report `anim_count=0` on Morph slides even when animations exist in XML. Verify at the XML level, not through those tools. Editing XML must use string/regex operations — ElementTree breaks the `mc/p14/p159` namespace prefixes.
+按模式选校验项：
 
-### Step 4 — Deliver
+1. **通用**：zip 完整、所有 slide XML 能解析、屏内文字与源稿逐字一致、无重复 `cNvPr id`/`name`、图片跨页引用目标一致。
+2. `smooth`/`morph`：`scripts/verify.py <out.pptx> --src <baseline.pptx>`；`scripts/validate_openxml.py`（需 `pip install pythonnet` + 装有 Office）；`scripts/check_powerpoint_open.py` 用真 PowerPoint 打开查修复提示。要求：同名配对 z-order 百分位差 ≤ 0.25、动画结束 ≤ 4s、相邻页无 rect↔ellipse 冲突。**不要求**页内动画数量（smooth 模式为 0 是正常的）。
+3. `random`：每页 `<p:random/>` 存在、无 `p159:morph`、动画元素数 > 0、含 `onBegin` 自动播放、无 `nodeType="clickPar"`、效果块里至少有 `animEffect`/`animScale`/`animMotion` 之一。动画总时长（最大 delay + dur）建议 < 6s。
 
-Present the NEW output file with `present_files`. Tell the user which version to review. Only overwrite the "official" filename after the user explicitly confirms.
+注意：部分编辑器 SDK 在 Morph 页上报告 `anim_count=0`，不可信，要在 XML 层验证。ElementTree 重序列化会破坏 `mc/p14/p159` 前缀，编辑 slide XML 只能用字符串/正则。
 
-## Re-application on a user-edited deck
+## Step 4 — 交付
 
-This is a common request ("I edited the deck, redo the animation"). Procedure:
-1. Copy the edited deck to `_source_latest.pptx` / `_source_vNN.pptx` — this is the read-only baseline.
-2. Point `SRC` at the baseline, `OUT` at a new version.
-3. The strip pass removes old animation and off-screen clones while preserving every on-screen shape and font change. Do **not** regenerate from the pristine original.
-4. Verify text equality against the baseline, then deliver.
+`present_files` 打开新输出，告诉用户这是哪个版本、用的哪种模式。请用户在具体几页确认视觉效果（本环境无法真实渲染播放）。用户明确确认后才覆盖正式文件名。
 
-## Compatibility notes
+## 重做用户改过的稿
 
-- The Morph wrapper uses PowerPoint's native MCE structure: `p159` is declared on `mc:Choice`, `p`/`p14` locally on `p:transition`, `mc:Fallback` uses a local `p` declaration, and no `mc:Ignorable` or `xmlns=""` is added to the slide root. This is accepted by strict Office/WPS parsers.
-- Never fabricate a preset by replacing only `presetID="53"` on a fade block; short rating words will still fade or appear to pop in. Use a real `p:animScale` effect.
-- WPS may ignore Morph and show a plain fade; that is expected fallback behavior, not a repair condition.
-- Media/audio pictures have `r:link`/`r:id` in addition to `r:embed`. The build script remaps all of them and preserves relationship Type/TargetMode (see `references/pitfalls.md` P16). Never revert to embed-only remapping.
-- If PowerPoint still reports "content was removed / needs repair", make isolation builds: (a) animations removed, (b) Morph transitions removed, (c) off-screen clones removed, then (d) shape clones only vs picture clones only. Open each with PowerPoint COM (`Presentations.Open`) to find the failing feature automatically; schema validators alone do not catch bad relationship targets.
-- Never overwrite the user's hand-edited file; always deliver a new versioned output.
+1. 把用户改后的稿复制成 `_source_latest.pptx` 只读基准。
+2. `SRC` 指向基准，`OUT` 指向新版本。
+3. `smooth`/`morph` 的 strip pass 会清旧动画和旧屏外副本、保留屏内手改；`random` 直接替换每页 timing 和 transition。
+4. 校验文字与基准一致后交付。**绝不**从最初的原稿重新生成，也绝不覆盖用户手改文件。
 
-## Resources
+## 资源
 
-- `scripts/build_morph_anim.py` — production build script (all passes above; slide size auto-detected)
-- `scripts/apply_naming.py` — deterministic `!!` naming for un-named decks
-- `scripts/prepare_templates.py` — build the `--tpl` deck from source + donor decks
-- `scripts/validate_openxml.py` — strict OOXML validation via the Office assembly
-- `scripts/check_powerpoint_open.py` — real PowerPoint open test (detects repair prompts)
-- `scripts/verify.py` — completeness/consistency verifier
-- `scripts/inspect_deck.py` — shape/text/animation dump for planning
-- `references/concepts.md` — detailed explanation of Morph mechanics, naming rules, animation presetIDs, and timing rhythms
-- `references/pitfalls.md` — common hard-won failure modes and their exact fixes
-- `references/config.md` — parameter reference (thresholds, directions, rhythm array, durations)
+- `scripts/build.py` — 统一入口，`--mode smooth|morph|random`
+- `scripts/build_morph_anim.py` — 模式 1/2 引擎（`--profile smooth|morph`），全部 morph pass
+- `scripts/build_random_anim.py` — 模式 3 引擎，随机切换+全元素动画+元素识别增强
+- `scripts/anim_presets.py` — 自包含动画效果库（淡入/缩放/上浮/展开/飞入/弹跳 + 自动播放 timing）
+- `scripts/apply_naming.py` — 为未命名稿建立确定性 `!!` 配对名
+- `scripts/prepare_templates.py` —（模式 2）从 donor 稿提取/合成真实动画模板
+- `scripts/inspect_deck.py` — 构建前结构检查
+- `scripts/verify.py` — 完整性/一致性/视觉行为校验
+- `scripts/validate_openxml.py` — Office 严格 OOXML 校验（需 pythonnet）
+- `scripts/check_powerpoint_open.py` — 真 PowerPoint 打开检测（查修复提示）
+- `references/concepts.md` — Morph 原理、命名、动画 presetID、时序
+- `references/modes.md` — 三种模式的选择、XML 特征、参数
+- `references/animation-presets.md` — 动画类型表与何时用弹跳/飞入
+- `references/pitfalls.md` — 常见失败模式与精确修复
+- `references/config.md` — 参数配置参考
 
-## Notes
+## 兼容性备注
 
-- Cannot render actual PowerPoint playback in this environment. Always ask the user to confirm the visual result on specific slide transitions.
-- The `!!` convention is documented at https://support.microsoft.com/en-us/office/morph-transition-tips-and-tricks
+- Morph 用 PowerPoint 原生 MCE 结构，严格 Office/WPS 可解析；WPS 可能退化为淡入，属预期。
+- 媒体/音频图片有 `r:link`/`r:id`，复制时必须全部重映射并保留 Type/TargetMode（见 `pitfalls.md` P16）。
+- 只改 `presetID` 不改效果块会让文字"突然出现"，必须用真实 `animEffect`/`animScale`/`animMotion`。
+- 本环境无法真实渲染播放；所有视觉结论请用户实机确认。
+- `!!` 命名是官方 Morph 特性：https://support.microsoft.com/en-us/office/morph-transition-tips-and-tricks

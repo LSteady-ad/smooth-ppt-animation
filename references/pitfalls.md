@@ -136,3 +136,31 @@ Each entry is a common defect observed in real-world decks, with the root cause 
 2. Synthesize a real `<p:animScale zoomContents="1"><p:from .../><p:to .../></p:animScale>` for presetIDs 53 and 55 when a real scale block is missing.
 3. Normalize every numeric `dur` > 1 to the configured value (400 ms) in `build_effect()`; keep `dur="1"` on the visibility `<p:set>`.
 4. Make `verify.py` require at least one visual behavior (`animEffect`, `animScale`, or `animMotion`) per presetID.
+
+## P18 — Random-anim mode: animations wait for a click
+
+**Symptom:** In random-transition mode, elements appear only after the user clicks once on the slide.
+
+**Root cause:** The `<p:timing>` tree used a `nodeType="clickPar"` group, which binds the effect sequence to a mouse click.
+
+**Fix:** Trigger the main sequence from the slide's own begin event:
+```xml
+<p:stCondLst>
+  <p:cond delay="indefinite"/>
+  <p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>
+</p:stCondLst>
+```
+Never emit `nodeType="clickPar"`. `build_random_anim.py` uses this auto-play tree via `anim_presets.build_timing()`.
+
+## P19 — Random-anim mode: element front/back recognition
+
+**Symptom A (zig-zag order):** On a two-column page, animation jumps left-right-left-right instead of reading row by row.
+**Fix:** Cluster on-screen elements into rows by y-centre with a tolerance (~3.5% of page height), then sort each row left-to-right (tie-break by z-order). See `visual_order()` in `build_random_anim.py`.
+
+**Symptom B (foreground card dropped):** A large foreground card/image gets skipped as "background" and never animates.
+**Root cause:** Background detection used area alone (any element >55% of page).
+**Fix:** Only skip an element as background if it covers ≥75% of the page AND sits in the bottom 3 layers of `spTree`. Keep a large foreground card.
+
+**Symptom C (off-screen clones animated):** Old off-screen fly clones from a previous Morph pass get entrance animations too.
+**Fix:** Skip any element whose x/y is beyond the canvas by 300000 EMU.
+
