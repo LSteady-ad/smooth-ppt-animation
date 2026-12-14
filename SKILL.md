@@ -108,7 +108,7 @@ donor 可以是机器上任何含淡入/缩放/飞入效果的 PPTX。工具按�
 
 ### 模式 3 `random`（随机+全动画）
 
-`build_random_anim.py`，基于真实课程汇报稿的生产脚本，不依赖 tpl：
+`build_random_anim.py`，从实际汇报演示稿的打磨中沉淀出来的生产脚本，不依赖 tpl：
 
 - 换片：`<p:transition spd="med"><p:random/></p:transition>`，**无 Morph**
 - 每页所有屏内元素都加进入动画，自动播放（`onBegin` 触发主序列，无 `clickPar`）
